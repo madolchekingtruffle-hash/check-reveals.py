@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 import urllib.parse
 import requests
@@ -14,6 +15,15 @@ HEADERS = {
     "Referer": f"https://{WIKI_HOST}/"
 }
 STATE_FILE = "seen_cards.json"
+
+NATION_COLORS = {
+    "Dragon Empire": 15158332,      # Red
+    "Dark States": 10181046,        # Purple
+    "Brandt Gate": 3447003,         # Blue
+    "Keter Sanctuary": 15844367,    # Gold
+    "Stoicheia": 3066993,           # Green
+    "Lyrical Monasterio": 15277667  # Pink
+}
 
 def fetch_json(params):
     res = requests.get(API_URL, params=params, headers=HEADERS, timeout=20)
@@ -52,7 +62,7 @@ def get_card_details(page_id):
         "prop": "revisions|pageimages",
         "rvprop": "content",
         "rvslots": "main",
-        "pithumbsize": 500,
+        "pithumbsize": 600,
         "format": "json"
     }
     data = fetch_json(params)
@@ -66,6 +76,29 @@ def get_card_details(page_id):
     )
     image_url = page.get("thumbnail", {}).get("source")
     return wikitext, image_url
+
+def extract_field(wikitext, field_name):
+    match = re.search(rf"\|\s*{field_name}\s*=\s*(.+)", wikitext, re.IGNORECASE)
+    if not match:
+        return ""
+    val = match.group(1).strip()
+    # Clean basic wiki links like [[Dragon Empire]] -> Dragon Empire
+    val = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", val)
+    return val
+
+def is_current_standard_card(wikitext):
+    if "{{Card" not in wikitext:
+        return False
+
+    fmt = extract_field(wikitext, "format").lower()
+    sets = extract_field(wikitext, "sets").upper()
+
+    # Keep Standard format cards or cards belonging to D / DZ / VL sets
+    if "standard" in fmt:
+        return True
+    if any(prefix in sets for prefix in ["DZ-", "D-", "VL-"]):
+        return True
+    return False
 
 def main():
     if not WEBHOOK_URL:
@@ -91,24 +124,34 @@ def main():
         updated = True
 
         wikitext, image_url = get_card_details(page_id)
-        if "{{Card" not in wikitext:
+        if not is_current_standard_card(wikitext):
             continue
 
         title = item["title"]
         encoded_title = urllib.parse.quote(title.replace(" ", "_"))
         page_url = f"https://{WIKI_HOST}/wiki/{encoded_title}"
 
+        nation = extract_field(wikitext, "nation") or "Unknown"
+        grade = extract_field(wikitext, "grade") or "-"
+        power = extract_field(wikitext, "power") or "-"
+        card_set = extract_field(wikitext, "sets") or "New Reveal"
+
         embed = {
-            "title": f"New Card Reveal: {title}",
+            "title": f"New Reveal: {title}",
             "url": page_url,
-            "color": 15158332
+            "color": NATION_COLORS.get(nation, 15158332),
+            "fields": [
+                {"name": "Nation", "value": nation, "inline": True},
+                {"name": "Grade / Power", "value": f"G{grade} / {power}", "inline": True},
+                {"name": "Set", "value": card_set, "inline": True},
+            ]
         }
         if image_url:
             embed["image"] = {"url": image_url}
 
         post_res = requests.post(
             WEBHOOK_URL,
-            json={"username": "Vanguard Wiki Tracker", "embeds": [embed]},
+            json={"username": "Vanguard Reveal Tracker", "embeds": [embed]},
             timeout=15
         )
         post_res.raise_for_status()
@@ -118,7 +161,7 @@ def main():
         save_seen(seen_ids)
         print("Updated seen_cards.json.")
     else:
-        print("No new pages found.")
+        print("No new Standard cards found.")
 
 if __name__ == "__main__":
     main()
