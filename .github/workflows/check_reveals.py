@@ -26,6 +26,11 @@ NATION_COLORS = {
     "Lyrical Monasterio": 15277667  # Pink
 }
 
+SKIP_PREFIXES = (
+    "Card Gallery:", "Card Trivia:", "Card Rulings:", "Card Lore:",
+    "DZ ", "VL ", "D ", "V ", "G ", "BT", "EB", "TD", "SS", "PR/"
+)
+
 def fetch_json(params):
     res = requests.get(API_URL, params=params, headers=HEADERS, timeout=20)
     if res.status_code != 200 or not res.text.strip().startswith("{"):
@@ -92,23 +97,23 @@ def extract_field(wikitext, field_name):
     return val
 
 def is_current_standard_card(title, wikitext):
-    if title.startswith(("Card Gallery:", "Card Trivia:", "Card Rulings:", "Card Lore:")):
+    if title.startswith(SKIP_PREFIXES):
         return False
-    if re.search(r"\{\{\s*Card\s*(?:Gallery|Trivia|Rulings|Lore)", wikitext, re.IGNORECASE):
-        return False
-    if not re.search(r"\{\{\s*Card", wikitext, re.IGNORECASE):
+    if "#REDIRECT" in wikitext.upper():
         return False
 
+    # Must look like a card page (has grade, power, skill, effect, nation, or card template)
+    has_card_stats = bool(re.search(r"\|\s*(?:grade|power|skill|effect|nation|sets)\s*=", wikitext, re.IGNORECASE))
+    if not has_card_stats:
+        return False
+
+    # Exclude old V/G/Original clan-only cards that lack a Nation
+    clan = extract_field(wikitext, "clan")
     nation = extract_field(wikitext, "nation")
-    upper_text = wikitext.upper()
+    if clan and not nation:
+        return False
 
-    if nation:
-        return True
-    if "CATEGORY:STANDARD" in upper_text or "FORMAT = STANDARD" in upper_text or "FORMAT=STANDARD" in upper_text:
-        return True
-    if any(prefix in upper_text for prefix in ["DZ-", "D-", "VL-"]):
-        return True
-    return False
+    return True
 
 def post_to_discord(title, wikitext, image_url):
     encoded_title = urllib.parse.quote(title.replace(" ", "_"))
@@ -148,8 +153,13 @@ def main():
     print(f"Fetched {len(new_pages)} recent pages. Loaded {len(seen_ids)} seen IDs. Force test: {FORCE_TEST}")
 
     if FORCE_TEST:
+        # Look for Red Hood Princess, Maisie first if present, otherwise latest 3 cards
+        target_items = [item for item in new_pages if "Maisie" in item["title"]]
+        if not target_items:
+            target_items = new_pages
+
         posted = 0
-        for item in new_pages:
+        for item in target_items:
             title = item["title"]
             wikitext, image_url = get_card_details(item["pageid"])
             if is_current_standard_card(title, wikitext):
