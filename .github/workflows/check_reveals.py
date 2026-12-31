@@ -96,18 +96,86 @@ def extract_field(wikitext, field_name):
     val = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", val)
     return val
 
+def extract_multiline_field(wikitext, field_names):
+    for name in field_names:
+        # Capture everything after "| effect =" until the next top-level "\n|" or closing "}}"
+        pattern = rf"\|\s*{name}\s*=\s*(.*?)(?=\n\s*\||\n\s*\}}\}})"
+        match = re.search(pattern, wikitext, re.IGNORECASE | re.DOTALL)
+        if match and match.group(1).strip():
+            return match.group(1).strip()
+    return ""
+
+def clean_wikitext_to_discord(raw_text):
+    if not raw_text:
+        return ""
+
+    text = raw_text
+
+    # Convert HTML line breaks to newlines
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+
+    # Convert common Vanguard ability icons/templates to readable bold tags
+    replacements = [
+        (r"\{\{\s*AUTO\s*\}\}", "**[AUTO]**"),
+        (r"\{\{\s*ACT\s*\}\}", "**[ACT]**"),
+        (r"\{\{\s*CONT\s*\}\}", "**[CONT]**"),
+        (r"\{\{\s*1/Turn\s*\}\}", "**[1/Turn]**"),
+        (r"\{\{\s*VC\s*\}\}", "**(VC)**"),
+        (r"\{\{\s*RC\s*\}\}", "**(RC)**"),
+        (r"\{\{\s*GC\s*\}\}", "**(GC)**"),
+        (r"\{\{\s*VC/RC\s*\}\}", "**(VC/RC)**"),
+        (r"\{\{\s*RC/GC\s*\}\}", "**(RC/GC)**"),
+        (r"\{\{\s*Hand\s*\}\}", "**(Hand)**"),
+        (r"\{\{\s*Drop\s*\}\}", "**(Drop)**"),
+        (r"\{\{\s*Bind\s*\}\}", "**(Bind)**"),
+        (r"\{\{\s*Soul\s*\}\}", "**(Soul)**"),
+        (r"\{\{\s*Damage\s*\}\}", "**(Damage)**"),
+        (r"\{\{\s*Cost\s*\|\s*(.*?)\}\}", r"**[COST]**[\1]"),
+        (r"\{\{\s*CB\s*\|\s*(\d+)\s*\}\}", r"Counter Blast (\1)"),
+        (r"\{\{\s*SB\s*\|\s*(\d+)\s*\}\}", r"Soul Blast (\1)"),
+        (r"\{\{\s*EB\s*\|\s*(\d+)\s*\}\}", r"Energy Blast (\1)"),
+        (r"\{\{\s*EC\s*\|\s*(\d+)\s*\}\}", r"Energy Charge (\1)"),
+        (r"\{\{\s*SC\s*\|\s*(\d+)\s*\}\}", r"Soul Charge (\1)"),
+        (r"\{\{\s*CC\s*\|\s*(\d+)\s*\}\}", r"Counter Charge (\1)"),
+        (r"\{\{\s*Power\s*\|\s*([+-]?\d+)\s*\}\}", r"[Power]\1"),
+        (r"\{\{\s*Shield\s*\|\s*([+-]?\d+)\s*\}\}", r"[Shield]\1"),
+        (r"\{\{\s*Critical\s*\|\s*([+-]?\d+)\s*\}\}", r"[Critical]\1"),
+        (r"\{\{\s*Rest\s*\}\}", "[Rest]"),
+        (r"\{\{\s*Stand\s*\}\}", "[Stand]"),
+    ]
+    for pattern, repl in replacements:
+        text = re.sub(pattern, repl, text, flags=re.IGNORECASE)
+
+    # Convert any remaining {{Template|Label}} or {{Template}} into readable text
+    text = re.sub(r"\{\{[^|{}]+\|\s*([^{}]+?)\s*\}\}", r"**[\1]**", text)
+    text = re.sub(r"\{\{\s*([^{}]+?)\s*\}\}", r"**[\1]**", text)
+
+    # Convert wiki links [[Page|Display]] -> Display and [[Page]] -> Page
+    text = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", text)
+
+    # Convert wiki bold/italics '''text''' -> **text** and ''text'' -> *text*
+    text = text.replace("'''", "**").replace("''", "*")
+
+    # Remove stray HTML tags and collapse extra blank lines
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    # Keep within Discord's 4096-character embed description limit
+    if len(text) > 3800:
+        text = text[:3797] + "..."
+
+    return text
+
 def is_current_standard_card(title, wikitext):
     if title.startswith(SKIP_PREFIXES):
         return False
     if "#REDIRECT" in wikitext.upper():
         return False
 
-    # Must look like a card page (has grade, power, skill, effect, nation, or card template)
     has_card_stats = bool(re.search(r"\|\s*(?:grade|power|skill|effect|nation|sets)\s*=", wikitext, re.IGNORECASE))
     if not has_card_stats:
         return False
 
-    # Exclude old V/G/Original clan-only cards that lack a Nation
     clan = extract_field(wikitext, "clan")
     nation = extract_field(wikitext, "nation")
     if clan and not nation:
@@ -122,18 +190,28 @@ def post_to_discord(title, wikitext, image_url):
     nation = extract_field(wikitext, "nation") or "Unknown"
     grade = extract_field(wikitext, "grade") or "-"
     power = extract_field(wikitext, "power") or "-"
+    shield = extract_field(wikitext, "shield") or "-"
+    race = extract_field(wikitext, "race") or "-"
     card_set = extract_field(wikitext, "sets") or "New Reveal"
 
+    raw_effect = extract_multiline_field(wikitext, ["effect", "skill_text", "ability"])
+    formatted_effect = clean_wikitext_to_discord(raw_effect)
+
     embed = {
-        "title": f"New Reveal: {title}",
+        "title": title,
         "url": page_url,
         "color": NATION_COLORS.get(nation, 15158332),
         "fields": [
             {"name": "Nation", "value": nation, "inline": True},
-            {"name": "Grade / Power", "value": f"G{grade} / {power}", "inline": True},
-            {"name": "Set", "value": card_set, "inline": True},
+            {"name": "Grade / Power / Shield", "value": f"G{grade} / {power} / {shield}", "inline": True},
+            {"name": "Race", "value": race, "inline": True},
+            {"name": "Set", "value": card_set, "inline": False},
         ]
     }
+
+    if formatted_effect:
+        embed["description"] = formatted_effect
+
     if image_url:
         embed["image"] = {"url": image_url}
 
@@ -153,7 +231,6 @@ def main():
     print(f"Fetched {len(new_pages)} recent pages. Loaded {len(seen_ids)} seen IDs. Force test: {FORCE_TEST}")
 
     if FORCE_TEST:
-        # Look for Red Hood Princess, Maisie first if present, otherwise latest 3 cards
         target_items = [item for item in new_pages if "Maisie" in item["title"]]
         if not target_items:
             target_items = new_pages
