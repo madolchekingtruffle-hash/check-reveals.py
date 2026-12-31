@@ -4,7 +4,7 @@ import time
 import urllib.parse
 import requests
 
-WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
+WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 API_URL = "https://fandom.com"
 HEADERS = {"User-Agent": "VanguardRevealWebhook/1.0 (GitHub Actions)"}
 STATE_FILE = "seen_cards.json"
@@ -28,8 +28,9 @@ def get_recent_new_pages():
         "rclimit": 15,
         "format": "json"
     }
-    res = requests.get(API_URL, params=params, headers=HEADERS, timeout=15).json()
-    return res.get("query", {}).get("recentchanges", [])
+    res = requests.get(API_URL, params=params, headers=HEADERS, timeout=15)
+    res.raise_for_status()
+    return res.json().get("query", {}).get("recentchanges", [])
 
 def get_card_details(page_id):
     params = {
@@ -41,9 +42,10 @@ def get_card_details(page_id):
         "pithumbsize": 500,
         "format": "json"
     }
-    res = requests.get(API_URL, params=params, headers=HEADERS, timeout=15).json()
-    page = res.get("query", {}).get("pages", {}).get(str(page_id), {})
-    
+    res = requests.get(API_URL, params=params, headers=HEADERS, timeout=15)
+    res.raise_for_status()
+    page = res.json().get("query", {}).get("pages", {}).get(str(page_id), {})
+
     wikitext = (
         page.get("revisions", [{}])[0]
         .get("slots", {})
@@ -54,10 +56,12 @@ def get_card_details(page_id):
     return wikitext, image_url
 
 def main():
+    if not WEBHOOK_URL:
+        raise ValueError("DISCORD_WEBHOOK_URL secret is missing or empty!")
+
     seen_ids = load_seen()
     new_pages = get_recent_new_pages()
 
-    # First-time run: record current pages without spamming Discord
     if not seen_ids:
         for item in new_pages:
             seen_ids.add(item["pageid"])
@@ -75,7 +79,6 @@ def main():
         updated = True
 
         wikitext, image_url = get_card_details(page_id)
-        # Skip non-card pages (set lists, anime episodes, lore, etc.)
         if "{{Card" not in wikitext:
             continue
 
@@ -91,15 +94,19 @@ def main():
         if image_url:
             embed["image"] = {"url": image_url}
 
-        requests.post(
+        post_res = requests.post(
             WEBHOOK_URL,
             json={"username": "Vanguard Wiki Tracker", "embeds": [embed]},
             timeout=15
         )
+        post_res.raise_for_status()
         time.sleep(0.5)
 
     if updated:
         save_seen(seen_ids)
+        print("Updated seen_cards.json.")
+    else:
+        print("No new pages found.")
 
 if __name__ == "__main__":
     main()
