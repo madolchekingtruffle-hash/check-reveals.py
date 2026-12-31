@@ -5,12 +5,13 @@ import urllib.parse
 import requests
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
-API_URL = "https://fandom.com"
+WIKI_HOST = "cardfight" + ".fandom.com"
+API_URL = f"https://{WIKI_HOST}/api.php"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept": "application/json",
     "Accept-Language": "en-US,en;q=0.9",
-    "Referer": "https://fandom.com"
+    "Referer": f"https://{WIKI_HOST}/"
 }
 STATE_FILE = "seen_cards.json"
 
@@ -95,7 +96,7 @@ def main():
 
         title = item["title"]
         encoded_title = urllib.parse.quote(title.replace(" ", "_"))
-        page_url = f"https://fandom.com{encoded_title}"
+        page_url = f"https://{WIKI_HOST}/wiki/{encoded_title}"
 
         embed = {
             "title": f"New Card Reveal: {title}",
