@@ -49,7 +49,7 @@ def get_recent_new_pages():
         "list": "recentchanges",
         "rctype": "new",
         "rcnamespace": 0,
-        "rclimit": 30,
+        "rclimit": 50,
         "format": "json"
     }
     data = fetch_json(params)
@@ -82,7 +82,6 @@ def extract_field(wikitext, field_name):
     if not match:
         return ""
     val = match.group(1).strip()
-    # Clean basic wiki links like [[Dragon Empire]] -> Dragon Empire
     val = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", val)
     return val
 
@@ -90,13 +89,10 @@ def is_current_standard_card(wikitext):
     if "{{Card" not in wikitext:
         return False
 
-    fmt = extract_field(wikitext, "format").lower()
-    sets = extract_field(wikitext, "sets").upper()
-
-    # Keep Standard format cards or cards belonging to D / DZ / VL sets
-    if "standard" in fmt:
+    upper_text = wikitext.upper()
+    if "CATEGORY:STANDARD" in upper_text or "FORMAT = STANDARD" in upper_text or "FORMAT=STANDARD" in upper_text:
         return True
-    if any(prefix in sets for prefix in ["DZ-", "D-", "VL-"]):
+    if any(prefix in upper_text for prefix in ["DZ-", "D-", "VL-"]):
         return True
     return False
 
@@ -106,6 +102,7 @@ def main():
 
     seen_ids = load_seen()
     new_pages = get_recent_new_pages()
+    print(f"Fetched {len(new_pages)} recent pages. Loaded {len(seen_ids)} seen IDs.")
 
     if not seen_ids:
         for item in new_pages:
@@ -115,8 +112,10 @@ def main():
         return
 
     updated = False
+    posted_count = 0
     for item in reversed(new_pages):
         page_id = item["pageid"]
+        title = item["title"]
         if page_id in seen_ids:
             continue
 
@@ -125,9 +124,10 @@ def main():
 
         wikitext, image_url = get_card_details(page_id)
         if not is_current_standard_card(wikitext):
+            print(f"Skipped (not Standard card): {title}")
             continue
 
-        title = item["title"]
+        print(f"Posting Standard card: {title}")
         encoded_title = urllib.parse.quote(title.replace(" ", "_"))
         page_url = f"https://{WIKI_HOST}/wiki/{encoded_title}"
 
@@ -155,13 +155,14 @@ def main():
             timeout=15
         )
         post_res.raise_for_status()
+        posted_count += 1
         time.sleep(0.5)
 
     if updated:
         save_seen(seen_ids)
-        print("Updated seen_cards.json.")
+        print(f"Done. Posted {posted_count} cards and updated seen_cards.json.")
     else:
-        print("No new Standard cards found.")
+        print("No unseen pages found.")
 
 if __name__ == "__main__":
     main()
