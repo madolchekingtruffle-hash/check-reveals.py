@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      force_test:
+        description: "Force post the latest 3 Standard reveals to test Discord"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: write
@@ -26,6 +35,7 @@ jobs:
       - name: Run reveal checker
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          FORCE_TEST: ${{ github.event.inputs.force_test || 'false' }}
         run: python check_reveals.py
 
       - name: Commit updated state file
