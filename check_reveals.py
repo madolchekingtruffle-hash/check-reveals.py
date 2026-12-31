@@ -49,7 +49,7 @@ def get_recent_new_pages():
         "list": "recentchanges",
         "rctype": "new",
         "rcnamespace": 0,
-        "rclimit": 15,
+        "rclimit": 30,
         "format": "json"
     }
     data = fetch_json(params)
