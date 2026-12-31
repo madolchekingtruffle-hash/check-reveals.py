@@ -4,10 +4,24 @@ import time
 import urllib.parse
 import requests
 
-WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
-API_URL = "https://fandom.com"
-HEADERS = {"User-Agent": "VanguardRevealWebhook/1.0 (GitHub Actions)"}
+WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+WIKI_HOST = "cardfight" + ".fandom.com"
+API_URL = f"https://{WIKI_HOST}/api.php"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "application/json",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": f"https://{WIKI_HOST}/"
+}
 STATE_FILE = "seen_cards.json"
+
+def fetch_json(params):
+    res = requests.get(API_URL, params=params, headers=HEADERS, timeout=20)
+    if res.status_code != 200 or not res.text.strip().startswith("{"):
+        raise RuntimeError(
+            f"Wiki API blocked or returned non-JSON (HTTP {res.status_code}): {res.text[:200]}"
+        )
+    return res.json()
 
 def load_seen():
     if os.path.exists(STATE_FILE):
@@ -28,8 +42,8 @@ def get_recent_new_pages():
         "rclimit": 15,
         "format": "json"
     }
-    res = requests.get(API_URL, params=params, headers=HEADERS, timeout=15).json()
-    return res.get("query", {}).get("recentchanges", [])
+    data = fetch_json(params)
+    return data.get("query", {}).get("recentchanges", [])
 
 def get_card_details(page_id):
     params = {
@@ -41,9 +55,9 @@ def get_card_details(page_id):
         "pithumbsize": 500,
         "format": "json"
     }
-    res = requests.get(API_URL, params=params, headers=HEADERS, timeout=15).json()
-    page = res.get("query", {}).get("pages", {}).get(str(page_id), {})
-    
+    data = fetch_json(params)
+    page = data.get("query", {}).get("pages", {}).get(str(page_id), {})
+
     wikitext = (
         page.get("revisions", [{}])[0]
         .get("slots", {})
@@ -54,10 +68,12 @@ def get_card_details(page_id):
     return wikitext, image_url
 
 def main():
+    if not WEBHOOK_URL:
+        raise ValueError("DISCORD_WEBHOOK_URL secret is missing or empty!")
+
     seen_ids = load_seen()
     new_pages = get_recent_new_pages()
 
-    # First-time run: record current pages without spamming Discord
     if not seen_ids:
         for item in new_pages:
             seen_ids.add(item["pageid"])
@@ -75,13 +91,12 @@ def main():
         updated = True
 
         wikitext, image_url = get_card_details(page_id)
-        # Skip non-card pages (set lists, anime episodes, lore, etc.)
         if "{{Card" not in wikitext:
             continue
 
         title = item["title"]
         encoded_title = urllib.parse.quote(title.replace(" ", "_"))
-        page_url = f"https://fandom.com{encoded_title}"
+        page_url = f"https://{WIKI_HOST}/wiki/{encoded_title}"
 
         embed = {
             "title": f"New Card Reveal: {title}",
@@ -91,15 +106,19 @@ def main():
         if image_url:
             embed["image"] = {"url": image_url}
 
-        requests.post(
+        post_res = requests.post(
             WEBHOOK_URL,
             json={"username": "Vanguard Wiki Tracker", "embeds": [embed]},
             timeout=15
         )
+        post_res.raise_for_status()
         time.sleep(0.5)
 
     if updated:
         save_seen(seen_ids)
+        print("Updated seen_cards.json.")
+    else:
+        print("No new pages found.")
 
 if __name__ == "__main__":
     main()
