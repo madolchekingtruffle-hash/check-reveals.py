@@ -85,11 +85,21 @@ def extract_field(wikitext, field_name):
     val = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", val)
     return val
 
-def is_current_standard_card(wikitext):
-    if "{{Card" not in wikitext:
+def is_current_standard_card(title, wikitext):
+    # Skip gallery, trivia, and ruling subpages
+    if title.startswith(("Card Gallery:", "Card Trivia:", "Card Rulings:", "Card Lore:")):
         return False
 
+    # Match actual {{Card infobox only (not {{Card Gallery}} etc.)
+    if not re.search(r"\{\{\s*Card\s*[\|\n]", wikitext, re.IGNORECASE):
+        return False
+
+    nation = extract_field(wikitext, "nation")
     upper_text = wikitext.upper()
+
+    # Standard/D-series/Veil Lift cards use Nations instead of Clans
+    if nation:
+        return True
     if "CATEGORY:STANDARD" in upper_text or "FORMAT = STANDARD" in upper_text or "FORMAT=STANDARD" in upper_text:
         return True
     if any(prefix in upper_text for prefix in ["DZ-", "D-", "VL-"]):
@@ -123,8 +133,8 @@ def main():
         updated = True
 
         wikitext, image_url = get_card_details(page_id)
-        if not is_current_standard_card(wikitext):
-            print(f"Skipped (not Standard card): {title}")
+        if not is_current_standard_card(title, wikitext):
+            print(f"Skipped: {title}")
             continue
 
         print(f"Posting Standard card: {title}")
